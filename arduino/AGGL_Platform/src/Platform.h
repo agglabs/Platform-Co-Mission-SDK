@@ -32,15 +32,17 @@ public:
 
 private:
   struct Item {
-    enum Kind { Reading, Button, Toggle, Slider } kind;
+    enum Kind { Reading, Button, Toggle, Slider, Choice, Text } kind;
     int group;
-    String name, label, unit, hint, icon, confirm;
+    String name, label, unit, hint, icon, confirm, text;
+    std::vector<String> options;
     const char *look = "";
     float min = 0, max = 0, step = 1, value = 0;
     bool remembers = false;
     std::function<Value()> read;
     std::function<void()> press;
     std::function<void(float)> change;
+    std::function<void(const String &)> changeText;
   };
   struct Section {
     String name, label, hint;
@@ -52,7 +54,7 @@ public:
   public:
     /** A bar from min to max. */
     Reading &progress(float min = 0, float max = 100);
-    /** A chart of the last values. */
+    /** A chart. Platform keeps its history for 30 days. */
     Reading &chart();
 
   private:
@@ -111,6 +113,43 @@ public:
     Platform *device = nullptr;
   };
 
+  /** A list with one option chosen. */
+  class Choice {
+  public:
+    /** The option after power-on. The first one without it. */
+    Choice &start(const char *option);
+    /** Keeps the last option when the power goes off. */
+    Choice &remember();
+    Choice &hint(const char *text);
+    /** Changes it from your code. An option that is not on the list is ignored. */
+    void set(const String &option);
+    String value() const { return item ? item->text : String(); }
+
+  private:
+    friend class Platform;
+    Item *item = nullptr;
+    Platform *device = nullptr;
+  };
+
+  /** A field for one line of text. */
+  class Text {
+  public:
+    /** The most characters, up to 200. 60 without it. */
+    Text &max(int characters);
+    /** The text after power-on. Empty without it. */
+    Text &start(const char *text);
+    /** Keeps the last text when the power goes off. */
+    Text &remember();
+    Text &hint(const char *text);
+    void set(const String &text);
+    String value() const { return item ? item->text : String(); }
+
+  private:
+    friend class Platform;
+    Item *item = nullptr;
+    Platform *device = nullptr;
+  };
+
   /** A card with its own title. */
   class Group {
   public:
@@ -122,6 +161,9 @@ public:
     Button button(const char *label, std::function<void()> press);
     Toggle toggle(const char *label, std::function<void(bool)> change);
     Slider slider(const char *label, float min, float max, std::function<void(float)> change);
+    Choice choice(const char *label, std::vector<String> options,
+                  std::function<void(const String &)> change);
+    Text text(const char *label, std::function<void(const String &)> change);
 
   private:
     friend class Platform;
@@ -157,6 +199,10 @@ public:
   Button button(const char *label, std::function<void()> press);
   Toggle toggle(const char *label, std::function<void(bool)> change);
   Slider slider(const char *label, float min, float max, std::function<void(float)> change);
+  /** A list, for example choice("Mode", {"Auto", "Eco", "Off"}, setMode). From 2 to 20 options. */
+  Choice choice(const char *label, std::vector<String> options,
+                std::function<void(const String &)> change);
+  Text text(const char *label, std::function<void(const String &)> change);
   Group group(const char *label);
 
   /** Connects. The key is in Platform, under Add device. It is needed only the first time. */
@@ -171,8 +217,12 @@ private:
   Toggle addToggle(int group, const char *label, std::function<void(bool)> change);
   Slider addSlider(int group, const char *label, float min, float max,
                    std::function<void(float)> change);
+  Choice addChoice(int group, const char *label, std::vector<String> options,
+                   std::function<void(const String &)> change);
+  Text addTextField(int group, const char *label, std::function<void(const String &)> change);
   String freeName(const String &wanted) const;
   void change(Item &item, float value);
+  void change(Item &item, const String &text);
   void receive(const char *text);
   void press(const char *name, const char *id);
   void checkLimits() const;

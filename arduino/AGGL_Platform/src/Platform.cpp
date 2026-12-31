@@ -58,6 +58,18 @@ void addList(String &out, const char *name, const String &items) {
   if (items.length()) out += String(",\"") + name + "\":[" + items.substring(1) + "]";
 }
 
+/** Cuts a text to this many characters, the same way Platform counts them. */
+String cut(const String &text, int max) {
+  int count = 0;
+  for (size_t i = 0; i < text.length(); i++) {
+    const uint8_t c = text[i];
+    if ((c & 0xC0) == 0x80) continue; // the rest of a longer character
+    count += c >= 0xF0 ? 2 : 1;
+    if (count > max) return text.substring(0, i);
+  }
+  return text;
+}
+
 void addText(String &out, const char *name, const String &value) {
   if (value.length()) out += String(",\"") + name + "\":" + quote(value);
 }
@@ -137,6 +149,30 @@ Platform::Slider Platform::addSlider(int group, const char *label, float min, fl
   return slider;
 }
 
+Platform::Choice Platform::addChoice(int group, const char *label, std::vector<String> options,
+                                     std::function<void(const String &)> change) {
+  if (options.size() < 2 || options.size() > 20)
+    Serial.printf("Platform: \"%s\" needs from 2 to 20 options.\n", label);
+  Choice choice;
+  choice.device = this;
+  choice.item = add(Item::Choice, group, label);
+  for (auto &option : options) option = cut(option, 40);
+  if (options.size()) choice.item->text = options[0];
+  choice.item->options = std::move(options);
+  choice.item->changeText = std::move(change);
+  return choice;
+}
+
+Platform::Text Platform::addTextField(int group, const char *label,
+                                 std::function<void(const String &)> change) {
+  Text text;
+  text.device = this;
+  text.item = add(Item::Text, group, label);
+  text.item->max = 60;
+  text.item->changeText = std::move(change);
+  return text;
+}
+
 void Platform::wifi(const char *name, const char *password) {
   wifiName_ = name;
   wifiPassword_ = password;
@@ -158,6 +194,13 @@ Platform::Toggle Platform::toggle(const char *label, std::function<void(bool)> c
 Platform::Slider Platform::slider(const char *label, float min, float max,
                                   std::function<void(float)> change) {
   return addSlider(-1, label, min, max, std::move(change));
+}
+Platform::Choice Platform::choice(const char *label, std::vector<String> options,
+                                  std::function<void(const String &)> change) {
+  return addChoice(-1, label, std::move(options), std::move(change));
+}
+Platform::Text Platform::text(const char *label, std::function<void(const String &)> change) {
+  return addTextField(-1, label, std::move(change));
 }
 
 Platform::Group Platform::group(const char *label) {
@@ -204,6 +247,14 @@ Platform::Toggle Platform::Group::toggle(const char *label, std::function<void(b
 Platform::Slider Platform::Group::slider(const char *label, float min, float max,
                                          std::function<void(float)> change) {
   return device ? device->addSlider(index, label, min, max, std::move(change)) : Slider();
+}
+Platform::Choice Platform::Group::choice(const char *label, std::vector<String> options,
+                                         std::function<void(const String &)> change) {
+  return device ? device->addChoice(index, label, std::move(options), std::move(change)) : Choice();
+}
+Platform::Text Platform::Group::text(const char *label,
+                                     std::function<void(const String &)> change) {
+  return device ? device->addTextField(index, label, std::move(change)) : Text();
 }
 
 // ---- Looks and values ----
@@ -278,6 +329,58 @@ void Platform::Slider::set(float value) {
   if (item) device->change(*item, constrain(value, item->min, item->max));
 }
 
+Platform::Choice &Platform::Choice::start(const char *option) {
+  if (item) device->change(*item, String(option));
+  return *this;
+}
+Platform::Choice &Platform::Choice::remember() {
+  if (item) item->remembers = true;
+  return *this;
+}
+Platform::Choice &Platform::Choice::hint(const char *text) {
+  if (item) item->hint = text;
+  return *this;
+}
+void Platform::Choice::set(const String &option) {
+  if (item) device->change(*item, option);
+}
+
+Platform::Text &Platform::Text::max(int characters) {
+  if (item) item->max = constrain(characters, 1, 200);
+  return *this;
+}
+Platform::Text &Platform::Text::start(const char *text) {
+  if (item) item->text = text;
+  return *this;
+}
+Platform::Text &Platform::Text::remember() {
+  if (item) item->remembers = true;
+  return *this;
+}
+Platform::Text &Platform::Text::hint(const char *text) {
+  if (item) item->hint = text;
+  return *this;
+}
+void Platform::Text::set(const String &text) {
+  if (item) device->change(*item, text);
+}
+
+/** The same for a list and a text. */
+void Platform::change(Item &item, const String &wanted) {
+  changed_ = true;
+  const String text = item.kind == Item::Text ? cut(wanted, item.max) : wanted;
+  bool fits = item.kind == Item::Text;
+  for (const auto &option : item.options) fits = fits || option == text;
+  if (!fits || item.text == text) return;
+  item.text = text;
+  if (!started_) return; // begin() runs the function
+  if (item.remembers) {
+    Preferences store;
+    if (store.begin("platform_val")) store.putString(storeKey(item.name).c_str(), text);
+  }
+  if (item.changeText) item.changeText(text);
+}
+
 /** Changes a value, runs your function and tells Platform. */
 void Platform::change(Item &item, float value) {
   changed_ = true; // Platform waits for an answer, also when nothing changed
@@ -294,14 +397,15 @@ void Platform::change(Item &item, float value) {
 // ---- Work ----
 
 void Platform::checkLimits() const {
-  int counts[4] = {};
+  int counts[6] = {};
   for (const auto &item : items_) counts[item->kind]++;
   const auto check = [](const char *what, int count, int max) {
     if (count > max) Serial.printf("Platform: %d %s, only the first %d show up.\n", count, what, max);
   };
   check("readings", counts[Item::Reading], 40);
   check("buttons", counts[Item::Button], 20);
-  check("switches and sliders", counts[Item::Toggle] + counts[Item::Slider], 40);
+  check("settings", counts[Item::Toggle] + counts[Item::Slider] + counts[Item::Choice] + counts[Item::Text],
+        40);
   check("groups", sections_.size(), 10);
 }
 
@@ -311,10 +415,15 @@ void Platform::begin(const char *key) {
   {
     Preferences store;
     const bool ready = store.begin("platform_val");
-    for (auto &item : items_)
-      if (ready && item->remembers)
-        item->value = constrain(store.getFloat(storeKey(item->name).c_str(), item->value),
-                                item->min, item->max);
+    for (auto &item : items_) {
+      const String key = storeKey(item->name);
+      if (item->kind == Item::Text) item->text = cut(item->text, item->max);
+      if (!ready || !item->remembers) continue;
+      if (item->kind == Item::Choice || item->kind == Item::Text)
+        change(*item, store.getString(key.c_str(), item->text));
+      else
+        item->value = constrain(store.getFloat(key.c_str(), item->value), item->min, item->max);
+    }
   }
   if (video_.start && !video_.start()) {
     Serial.println("Platform: the camera does not answer. Check the board and its ribbon cable.");
@@ -327,8 +436,10 @@ void Platform::begin(const char *key) {
   }
   started_ = true;
   // The outputs start with the same values that Platform shows.
-  for (auto &item : items_)
+  for (auto &item : items_) {
     if (item->change) item->change(item->value);
+    if (item->changeText) item->changeText(item->text);
+  }
   platformNetBegin({name_, wifiName_, wifiPassword_, key ? key : "", plain_, video_, storage_});
 }
 
@@ -366,6 +477,8 @@ void Platform::receive(const char *text) {
       if (item->kind == Item::Toggle && cJSON_IsBool(value)) change(*item, cJSON_IsTrue(value));
       if (item->kind == Item::Slider && cJSON_IsNumber(value))
         change(*item, constrain(float(cJSON_GetNumberValue(value)), item->min, item->max));
+      if ((item->kind == Item::Choice || item->kind == Item::Text) && cJSON_IsString(value))
+        change(*item, String(cJSON_GetStringValue(value)));
     }
     changed_ = true;
   }
@@ -409,7 +522,14 @@ void Platform::sendAbout() {
     if (item->kind == Item::Toggle) list += ",\"type\":\"switch\"";
     if (item->kind == Item::Slider)
       list += ",\"type\":\"range\",\"step\":" + String(item->step, 4);
-    if (item->min < item->max && item->kind != Item::Toggle)
+    if (item->kind == Item::Choice) {
+      String options;
+      for (const auto &option : item->options) options += "," + quote(option);
+      list += ",\"type\":\"select\"";
+      addList(list, "options", options);
+    }
+    if (item->kind == Item::Text) list += ",\"type\":\"text\",\"max\":" + format(item->max);
+    if (item->min < item->max && (item->kind == Item::Reading || item->kind == Item::Slider))
       list += ",\"min\":" + format(item->min, 4) + ",\"max\":" + format(item->max, 4);
     list += "}";
   }
@@ -437,6 +557,8 @@ void Platform::sendState() {
       settings += "," + quote(item->name) + (item->value ? ":true" : ":false");
     } else if (item->kind == Item::Slider) {
       settings += "," + quote(item->name) + ":" + format(item->value, 4);
+    } else if (item->kind == Item::Choice || item->kind == Item::Text) {
+      settings += "," + quote(item->name) + ":" + quote(item->text);
     }
   }
   platformNetSend("{\"type\":\"state\",\"settings\":{" + settings.substring(1) +

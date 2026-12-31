@@ -19,6 +19,10 @@ void waterNow() {
   stopAt = millis() + 10000;
 }
 
+void setMode(const String &mode) { Serial.println("Mode: " + mode); }
+
+void showText(const String &text) { Serial.println("On the display: " + text); }
+
 void emptyTank() { Serial.println("Emptying the tank"); }
 
 void setup() {
@@ -36,6 +40,8 @@ void setup() {
   auto watering = device.group("Watering");
   pump = watering.toggle("Pump", [](bool on) { digitalWrite(PUMP, on); });
   watering.slider("Light", 0, 255, [](int value) { analogWrite(LIGHT, value); }).start(120);
+  watering.choice("Mode", {"Auto", "Eco", "Off"}, setMode).remember();
+  watering.text("Text on the display", showText).max(40);
 
   auto tank = device.group("Water tank");
   tank.reading("Water level", "%", waterLevel).progress();

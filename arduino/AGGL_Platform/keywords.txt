@@ -3,6 +3,8 @@ reading	KEYWORD2
 button	KEYWORD2
 toggle	KEYWORD2
 slider	KEYWORD2
+choice	KEYWORD2
+text	KEYWORD2
 group	KEYWORD2
 wifi	KEYWORD2
 useWs	KEYWORD2
