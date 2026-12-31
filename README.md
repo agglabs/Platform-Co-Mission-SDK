@@ -7,7 +7,7 @@ Build your own device and connect it to [Platform](https://platform.agglabs.com)
 | [`arduino/AGGL_Platform`](arduino/AGGL_Platform) | A library for ESP32, with examples. |
 | [`examples`](examples) | Programs in Python and Node.js for any other device. |
 
-Platform is in beta, and adding devices is not open to every account yet.
+Platform is in beta. Any account can add up to 20 devices.
 
 ## ESP32
 
